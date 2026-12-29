@@ -1,0 +1,51 @@
+name: narrate
+
+on:
+  push:
+    paths:
+      - 'narration/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - name: Synthesize missing MP3s
+        env:
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+        run: |
+          mkdir -p audio tmp
+          for f in narration/narration-*.txt; do
+            base=$(basename "$f" .txt)
+            date=${base#narration-}
+            out="audio/${date}.mp3"
+            if [ -f "$out" ]; then
+              echo "skip $out (already exists)"
+              continue
+            fi
+            python3 scripts/synthesize.py "$f" "tmp/${date}.wav"
+            ffmpeg -y -loglevel error -i "tmp/${date}.wav" -codec:a libmp3lame -b:a 64k "$out"
+            echo "made $out"
+          done
+      - name: Commit audio back
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add audio
+          if git diff --cached --quiet; then
+            echo "no new audio to commit"
+          else
+            git commit -m "Add narration audio"
+            git push
+          fi
